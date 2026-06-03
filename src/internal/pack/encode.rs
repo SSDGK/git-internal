@@ -1657,7 +1657,7 @@ mod tests {
         // 3. 解析并跳过 Git Pack 对象的 Header
         // Header 采用 MSB (Most Significant Bit) 编码：只要字节的最高位是 1，就说明 Header 还没结束
         let mut header_len = 0;
-        for (i, &byte) in encoded_data.iter().enumerate() {
+        for (_, &byte) in encoded_data.iter().enumerate() {
             header_len += 1;
             if byte & 0x80 == 0 { // 最高位为 0，说明是 Header 的最后一个字节
                 break;
@@ -1673,5 +1673,42 @@ mod tests {
         assert_eq!(content, decoded_string, "压缩并直接追加到 Vec 的数据应当能完美还原");
     }
 
-    
+    #[test]
+    fn test_optimized_try_as_offset_delta_logic() {
+        // 1. 构造两个高度相似的对象，强行触发启发式算法的 Delta 压缩
+        let base_content = "This is a base string used for delta compression testing. ".repeat(10);
+        let delta_content = format!("{} --- some extra modified bytes!", base_content);
+
+        let entry1: Entry = Blob::from_content(&base_content).into();
+        let entry2: Entry = Blob::from_content(&delta_content).into();
+
+        let bucket = vec![entry1, entry2];
+
+        // 2. 触发 try_as_offset_delta (关闭 zstdelta)
+        let res = PackEncoder::try_as_offset_delta(bucket, 10, false).unwrap();
+
+        assert_eq!(res.len(), 2, "应该成功返回两个编码后的对象");
+
+        // 3. 验证第一个对象（基础对象）
+        let (base_data, _base_idx) = &res[0];
+        assert!(!base_data.is_empty());
+        
+        // 解析 Git Pack 头部：取第一个字节，右移 4 位并与 0b111 取交集，获取类型编号
+        let base_type_num = (base_data[0] >> 4) & 0b111;
+        assert_eq!(base_type_num, 3, "第一个对象应为普通 Blob (类型编号 3)");
+
+        // 4. 验证第二个对象（增量对象）
+        let (delta_data, _delta_idx) = &res[1];
+        assert!(!delta_data.is_empty());
+        
+        // 解析 Git Pack 头部：OffsetDelta 的类型编号是 6
+        let delta_type_num = (delta_data[0] >> 4) & 0b111;
+        assert_eq!(delta_type_num, 6, "第二个对象因为高度相似，必须被编码为 OffsetDelta (类型编号 6)");
+        
+        // 5. 验证 Delta 对象的体积是否显著小于原对象（证明 Delta 生效）
+        assert!(
+            delta_data.len() < base_data.len(),
+            "Delta 压缩后的数据包应该小于基础数据包"
+        );
+    }
 }
