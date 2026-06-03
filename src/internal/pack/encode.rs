@@ -1639,4 +1639,39 @@ mod tests {
         tracing::info!("test executed in: {:.2?}", duration);
         tracing::info!("original total size: {}", total_original_size);
     }
+
+    #[test]
+    fn test_optimized_encode_one_object_buffer_reuse() {
+        use flate2::read::ZlibDecoder;
+        use std::io::Read;
+
+        // 1. 准备测试数据
+        let content = "Optimization 2: Zlib buffer reuse test string. It needs to be long enough.";
+        let blob = Blob::from_content(content);
+        let entry: Entry = blob.into();
+
+        // 2. 调用优化后的私有函数（无 offset）
+        let encoded_data = encode_one_object(&entry, None).unwrap();
+        assert!(!encoded_data.is_empty(), "Encoded data should not be empty");
+
+        // 3. 解析并跳过 Git Pack 对象的 Header
+        // Header 采用 MSB (Most Significant Bit) 编码：只要字节的最高位是 1，就说明 Header 还没结束
+        let mut header_len = 0;
+        for (i, &byte) in encoded_data.iter().enumerate() {
+            header_len += 1;
+            if byte & 0x80 == 0 { // 最高位为 0，说明是 Header 的最后一个字节
+                break;
+            }
+        }
+
+        // 4. 验证尾部的 Zlib 压缩数据是否完好无损
+        let compressed_payload = &encoded_data[header_len..];
+        let mut decoder = ZlibDecoder::new(compressed_payload);
+        let mut decoded_string = String::new();
+        decoder.read_to_string(&mut decoded_string).expect("Zlib decompression failed");
+
+        assert_eq!(content, decoded_string, "压缩并直接追加到 Vec 的数据应当能完美还原");
+    }
+
+    
 }
