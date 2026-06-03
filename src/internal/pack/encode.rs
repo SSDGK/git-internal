@@ -193,15 +193,14 @@ fn encode_one_object(entry: &Entry, offset: Option<usize>) -> Result<Vec<u8>, Gi
     }
 
     // **data** encoding, need zlib compress
-    let mut inflate = ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    let mut inflate = ZlibEncoder::new(encoded_data, flate2::Compression::default());
     inflate
         .write_all(obj_data)
         .expect("zlib compress should never failed");
     inflate.flush().expect("zlib flush should never failed");
-    let compressed_data = inflate.finish().expect("zlib compress should never failed");
+    let final_data = inflate.finish().expect("zlib compress should never failed");
     // self.write_all_and_update(&compressed_data).await;
-    encoded_data.extend(compressed_data);
-    Ok(encoded_data)
+    Ok(final_data)
 }
 
 /// Magic sort function for entries
